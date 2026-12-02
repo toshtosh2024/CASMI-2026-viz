@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CASMI 2026 LC-MS/MS データ可視化</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+</head>
+<body>
+  <div class="page-shell">
+    <aside class="sidebar" aria-label="目次">
+      <div class="sidebar-brand">
+        <div class="brand-badge">CASMI 2026 EDA</div>
+        <h1>LC-MS/MS データ可視化</h1>
+        <p class="brand-sub">集計値・2D 埋め込みのみを公開（個別構造・ピーク列は非公開）</p>
+      </div>
+      <nav class="toc" id="toc-nav">
+        <a href="#sec-findings" id="toc-findings" class="hidden">所見</a>
+        <a href="#sec-overview">1. 概要</a>
+        <a href="#sec-overlap">2. 構造の重なり</a>
+        <a href="#sec-chemistry">3. 化学特性</a>
+        <a href="#sec-chemspace">4. 化学空間</a>
+        <a href="#sec-neighbors">5. 最近傍類似度</a>
+        <a href="#sec-acquisition">6. 取得条件</a>
+        <a href="#sec-spectra">7. スペクトル特性</a>
+        <a href="#sec-crosslib">8. ライブラリ間類似度</a>
+        <a href="#sec-meta">実行メタ情報</a>
+      </nav>
+    </aside>
+
+    <div class="main-column">
+      <header class="filter-bar" id="filter-bar">
+        <div class="filter-top-row">
+          <div class="filter-title-group">
+            <span class="filter-label">表示ライブラリ</span>
+            <span class="filter-count" id="visible-lib-count"></span>
+          </div>
+          <div class="filter-actions">
+            <button type="button" class="btn-chip" id="btn-libs-default">既定</button>
+            <button type="button" class="btn-chip" id="btn-libs-all">全選択</button>
+            <button type="button" class="btn-chip" id="btn-libs-clear">クリア</button>
+            <div class="segmented" role="group" aria-label="表示単位">
+              <button type="button" class="seg-btn active" data-scale="rate">割合</button>
+              <button type="button" class="seg-btn" data-scale="count">件数</button>
+            </div>
+          </div>
+        </div>
+        <div class="lib-checkboxes" id="lib-checkboxes"></div>
+      </header>
+
+      <div id="global-banner" class="banner hidden" role="status"></div>
+
+      <main class="content">
+        <!-- Findings (shown only when data/findings.json exists) -->
+        <section id="sec-findings" class="section-card hidden">
+          <div class="section-header">
+            <div class="chart-title-row">
+              <h2>所見</h2>
+              <span class="findings-updated" id="findings-updated"></span>
+            </div>
+            <p class="section-lead">実データの可視化から得られた主な気づき・仮説メモです。</p>
+          </div>
+          <div id="findings-body" class="findings-grid"></div>
+        </section>
+
+        <!-- 1. Overview -->
+        <section id="sec-overview" class="section-card">
+          <div class="section-header">
+            <h2>1. 概要</h2>
+            <p class="section-lead">
+              各ライブラリおよび <code>test(example)</code> のスペクトル数・ユニーク構造数（<code>structures.parquet</code> の <code>metric_key</code> 基準）・装置構成を比較します。
+            </p>
+          </div>
+          <div id="overview-body" class="section-body">
+            <div class="kpi-grid" id="overview-kpis"></div>
+            <div class="chart-block">
+              <h3>ライブラリ別サマリー表</h3>
+              <p class="chart-desc">
+                1 構造（<code>metric_key</code>）あたりのスペクトル数、<code>timsTOF</code> 割合、<code>base_peak_intensity</code> 欠損率、代表的な <code>instrument_type</code> を一覧化しています。hidden test は約 400 分子・約 1,500 スペクトル（1 分子 1–16 本、中央値 3、全件 timsTOF）です。
+              </p>
+              <div class="table-wrap" id="overview-table-wrap"></div>
+            </div>
+            <div class="chart-grid-2">
+              <div class="chart-block">
+                <h3>ライブラリ規模（スペクトル数 / metric_key 数）</h3>
+                <p class="chart-desc">
+                  各ライブラリのスペクトル数とユニーク構造数（<code>metric_key</code>）を対数軸で比較します。データ量と構造多様性のバランス、および <code>enveda-np-examples</code> の小規模さを確認できます。
+                </p>
+                <div class="plot-box" id="plot-overview-scale"></div>
+              </div>
+              <div class="chart-block">
+                <h3>1 構造あたりスペクトル数の分布</h3>
+                <p class="chart-desc">
+                  各 <code>metric_key</code>（<code>test(example)</code> は <code>molecule_id</code>）に紐づくスペクトル本数の分布です。hidden test は 1–16 本（中央値 3）のため、複数スペクトル集約の学習・推論設計の参考になります。
+                </p>
+                <div class="plot-box" id="plot-overview-spk"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Overlap -->
+        <section id="sec-overlap" class="section-card">
+          <div class="section-header">
+            <h2>2. ライブラリ間の構造の重なり</h2>
+            <p class="section-lead">
+              <code>metric_key</code> 単位でのライブラリ間重複を可視化し、学習データの冗長性や <code>enveda-np-examples</code> 構造の既知カバー率を確認します。
+            </p>
+          </div>
+          <div id="overlap-body" class="section-body">
+            <div class="chart-block">
+              <div class="chart-title-row">
+                <h3>ライブラリ × ライブラリ 共有 metric_key 行列</h3>
+                <div class="segmented" id="overlap-matrix-mode" role="group">
+                  <button type="button" class="seg-btn active" data-val="shared">共有 key 数</button>
+                  <button type="button" class="seg-btn" data-val="jaccard">Jaccard 係数</button>
+                </div>
+              </div>
+              <p class="chart-desc">
+                選択中のライブラリ間で共有される <code>metric_key</code> 数（対角は各ライブラリの総数）と Jaccard 係数を切り替えて確認できます。CV 分割のリーク防止やソース間の構造重複度の把握に使います。
+              </p>
+              <div class="plot-box plot-tall" id="plot-overlap-matrix"></div>
+            </div>
+            <div class="chart-grid-2">
+              <div class="chart-block">
+                <h3>他ライブラリに存在しない固有 metric_key</h3>
+                <p class="chart-desc">
+                  各ライブラリのみに含まれる <code>metric_key</code> の割合（または件数）です。割合が高いライブラリほど、除外したときに化学空間の欠損が大きくなります。
+                </p>
+                <div class="plot-box" id="plot-overlap-unique"></div>
+              </div>
+              <div class="chart-block">
+                <h3>enveda-np-examples 構造の他ライブラリ含有率</h3>
+                <p class="chart-desc" id="desc-overlap-npex">
+                  本番に最も近い <code>enveda-np-examples</code> の構造が、他の各ライブラリにどれだけ重複して含まれているかを示します。
+                </p>
+                <div class="plot-box" id="plot-overlap-npex"></div>
+              </div>
+            </div>
+            <div class="chart-block">
+              <h3>構造あたりの出現ライブラリ数分布</h3>
+              <p class="chart-desc">
+                各ライブラリ内の <code>metric_key</code> が合計いくつのライブラリに出現するかの構成比です。複数ライブラリにまたがる化合物が多いほど、装置間ドメイン差の学習ペアが豊富です。
+              </p>
+              <div class="plot-box" id="plot-overlap-mult"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Chemistry -->
+        <section id="sec-chemistry" class="section-card">
+          <div class="section-header">
+            <h2>3. 化学特性</h2>
+            <p class="section-lead">
+              <code>metric_key</code> 単位（代表 SMILES で算出、所属する全ライブラリに計上）で分子量・元素組成・記述子・部分構造を比較します。
+            </p>
+          </div>
+          <div id="chemistry-body" class="section-body">
+            <div class="chart-block">
+              <h3>単同位体質量 (ExactMolWt) の分布と hidden test 範囲</h3>
+              <p class="chart-desc">
+                各ライブラリの単同位体質量分布です。網掛け帯は hidden test の範囲（157–1,159 Da）、破線は中央値（348 Da）を示しており、質量ドメインのずれを一目で確認できます。
+              </p>
+              <div class="plot-box" id="plot-chem-mass"></div>
+            </div>
+
+            <div class="chart-block">
+              <div class="chart-title-row">
+                <h3>Van Krevelen 図（H/C vs O/C 2D 密度）</h3>
+                <div class="inline-controls">
+                  <label class="ctrl-label">
+                    基準:
+                    <select id="vk-lib-a"></select>
+                  </label>
+                  <label class="ctrl-label">
+                    差分比較 (A − B):
+                    <select id="vk-lib-b"></select>
+                  </label>
+                </div>
+              </div>
+              <p class="chart-desc">
+                横軸 O/C（0–1.5）、縦軸 H/C（0–3.0）の 2D 密度です。脂質・テルペン（高 H/C, 低 O/C）、ポリフェノール（低 H/C, 中 O/C）、糖・配糖体（高 O/C）などの化学クラスの偏りを見られます。2 つ目のライブラリを選ぶと差分（赤 = 基準に多い、青 = 比較先に多い）を表示します。
+              </p>
+              <div class="plot-box plot-tall" id="plot-chem-vk"></div>
+            </div>
+
+            <div class="chart-grid-2">
+              <div class="chart-block">
+                <h3>元素含有率（C, N, O, S, P, ハロゲン, その他）</h3>
+                <p class="chart-desc">
+                  各元素を 1 原子以上含む構造の割合です。合成医薬品に多い F/Cl/S/N と、天然物に多い高 O / 低ハロゲン傾向の差が確認できます。
+                </p>
+                <div class="plot-box" id="plot-chem-elements"></div>
+              </div>
+              <div class="chart-block">
+                <div class="chart-title-row">
+                  <h3>分子記述子の分布</h3>
+                  <select id="chem-desc-select" aria-label="記述子選択"></select>
+                </div>
+                <p class="chart-desc" id="desc-chem-descriptor">
+                  選択した分子記述子のライブラリ別分布です。分位点（中央値・四分位）の差から、天然物らしさ（NP-likeness score、Fsp3、立体中心数など）のドメイン差を比較できます。
+                </p>
+                <div class="plot-box" id="plot-chem-descriptor"></div>
+              </div>
+            </div>
+
+            <div class="chart-block">
+              <h3>部分構造フラグ (SMARTS) の含有率ヒートマップ</h3>
+              <p class="chart-desc">
+                天然物・医薬品で特徴的な 23 種類の部分構造（配糖体、フラボノイド、ステロイド、スルホンアミドなど）の含有率を行列表示します。セルにホバーすると定義した SMARTS と該当件数を確認できます。
+              </p>
+              <div class="plot-box plot-xtall" id="plot-chem-smarts"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Chemical Space -->
+        <section id="sec-chemspace" class="section-card">
+          <div class="section-header">
+            <h2>4. 化学空間（2D 埋め込み）</h2>
+            <p class="section-lead">
+              Morgan FP（radius 2, 2048 bit）を TruncatedSVD 50 次元 → t-SNE で 2 次元投影した構造分布です。識別子は含まれず、座標と集計属性のみを保持しています。
+            </p>
+          </div>
+          <div id="chemspace-body" class="section-body">
+            <div class="chart-block">
+              <div class="chart-title-row">
+                <h3 id="chemspace-title">2D 化学空間マップ</h3>
+                <div class="inline-controls">
+                  <label class="ctrl-label">
+                    色分け:
+                    <select id="chemspace-color-mode">
+                      <option value="lib">ライブラリ別</option>
+                      <option value="np_score">NP-likeness score</option>
+                      <option value="mass">単同位体質量 (Da)</option>
+                      <option value="n_rings">環の数</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <p class="chart-desc">
+                上部のライブラリチェックボックスに連動して所属分子（ビットマスク判定）を表示します。<code>enveda-np-examples</code> が <code>enveda-180</code> や公開天然物ライブラリのどの領域に位置するかを確認できます（ホバー表示は質量・NP score・環の数のみ）。
+              </p>
+              <div class="plot-box plot-xtall" id="plot-chemspace"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. Nearest Neighbors -->
+        <section id="sec-neighbors" class="section-card">
+          <div class="section-header">
+            <h2>5. 最近傍類似度（Tanimoto）</h2>
+            <p class="section-lead">
+              Morgan FP (r2, 2048 bit) による参照集合への最近傍最大 Tanimoto 類似度（同一 <code>metric_key</code> 自身は除外）を比較します。
+            </p>
+          </div>
+          <div id="neighbors-body" class="section-body">
+            <div class="chart-title-row section-controls-bar">
+              <label class="ctrl-label">
+                参照集合:
+                <select id="neighbors-ref-select"></select>
+              </label>
+              <div class="inline-badges" id="neighbors-npex-badges"></div>
+            </div>
+            <div class="chart-grid-2">
+              <div class="chart-block">
+                <h3>最大 Tanimoto 類似度の分布</h3>
+                <p class="chart-desc">
+                  各ライブラリの構造が参照集合内にどれだけ近い類似構造を持つかを示します。破線は <code>T = 0.70</code>（骨格類似）と <code>T = 0.85</code>（高類似）の目安です。
+                </p>
+                <div class="plot-box" id="plot-neighbors-dist"></div>
+              </div>
+              <div class="chart-block">
+                <h3>高類似構造あり（T ≥ 0.70 / T ≥ 0.85）の割合</h3>
+                <p class="chart-desc">
+                  参照集合に対して近傍類似度 0.70 以上・0.85 以上の構造が見つかる割合を比較します。検索候補集合や学習データのカバレッジ評価に直結します。
+                </p>
+                <div class="plot-box" id="plot-neighbors-rates"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. Acquisition -->
+        <section id="sec-acquisition" class="section-card">
+          <div class="section-header">
+            <h2>6. 取得条件（スペクトル単位）</h2>
+            <p class="section-lead">
+              <code>adduct</code>、イオン化モード、衝突エネルギー（CE）、ピーク数、信号強度、前駆イオン質量誤差をライブラリ別（<code>test(example)</code> 含む）に比較します。
+            </p>
+          </div>
+          <div id="acquisition-body" class="section-body">
+            <div class="chart-block">
+              <div class="chart-title-row">
+                <h3>adduct の構成</h3>
+                <div class="segmented" id="acq-adduct-mode" role="group">
+                  <button type="button" class="seg-btn active" data-val="hidden">hidden test 10種 + other</button>
+                  <button type="button" class="seg-btn" data-val="top20">全体上位 20種 + other</button>
+                </div>
+              </div>
+              <p class="chart-desc">
+                hidden test で出現する 10 種類の adduct（<code>[M+H]+</code> 等）とその他（<code>other</code>）の割合を比較します。学習時にテスト対象外の adduct がどれだけ混在しているかを把握できます。
+              </p>
+              <div class="plot-box plot-tall" id="plot-acq-adduct"></div>
+            </div>
+
+            <div class="chart-grid-2">
+              <div class="chart-block">
+                <h3>イオン化モード (ionization_mode)</h3>
+                <p class="chart-desc">
+                  <code>positive</code> / <code>negative</code> モードの比率です。負イオンの不足ライブラリや偏りを確認できます。
+                </p>
+                <div class="plot-box" id="plot-acq-ionmode"></div>
+              </div>
+              <div class="chart-block">
+                <h3>collision_energy_ev の要素数（単一 vs マージ）</h3>
+                <p class="chart-desc">
+                  1 要素が単一エネルギー、2 要素以上が複数エネルギーのマージスペクトルです。マージ比率や欠損率のライブラリ差を確認します。
+                </p>
+                <div class="plot-box" id="plot-acq-cecount"></div>
+              </div>
+            </div>
+
+            <div class="chart-grid-2">
+              <div class="chart-block">
+                <h3>単一衝突エネルギー (CE) の分布</h3>
+                <p class="chart-desc">
+                  単一エネルギー指定スペクトルにおける衝突エネルギー（0–150 eV, 5 eV 刻み）の分布です。エネルギー帯の違いはフラグメンテーション強度に直結します。
+                </p>
+                <div class="plot-box" id="plot-acq-singlece"></div>
+              </div>
+              <div class="chart-block">
+                <h3>collision_energy_orig_units の内訳</h3>
+                <p class="chart-desc">
+                  元データの CE 単位表記（eV, NCE, % など）の構成比です。正規化・換算の揺らぎ要因を確認します。
+                </p>
+                <div class="plot-box" id="plot-acq-ceunits"></div>
+              </div>
+            </div>
+
+            <div class="chart-grid-3">
+              <div class="chart-block">
+                <h3>ピーク数 (log10) の分布</h3>
+                <p class="chart-desc">
+                  スペクトルあたりのピーク数（<code>log10(len(ms2_mzs))</code>）の分布です。ノイズ除去や前処理の差が出ます。
+                </p>
+                <div class="plot-box" id="plot-acq-peaks"></div>
+              </div>
+              <div class="chart-block">
+                <h3>base_peak_intensity (log10) の分布</h3>
+                <p class="chart-desc">
+                  絶対強度（<code>log10(base_peak_intensity)</code>）の分布です。欠損しているライブラリは描画から除外されます。
+                </p>
+                <div class="plot-box" id="plot-acq-bpi"></div>
+              </div>
+              <div class="chart-block">
+                <h3>precursor_mz の分布</h3>
+                <p class="chart-desc">
+                  前駆イオン <code>precursor_mz</code>（Da）のスペクトル単位分布です。構造単位の質量分布との差（高頻度分子の偏り）も確認できます。
+                </p>
+                <div class="plot-box" id="plot-acq-pmz"></div>
+              </div>
+            </div>
+
+            <div class="chart-title-row section-controls-bar">
+              <span class="ctrl-heading">前駆イオン質量誤差の解析（イオン化モード別）</span>
+              <div class="segmented" id="acq-ppm-mode" role="group">
+                <button type="button" class="seg-btn active" data-val="positive">positive</button>
+                <button type="button" class="seg-btn" data-val="negative">negative</button>
+              </div>
+            </div>
+            <div class="chart-grid-2">
+              <div class="chart-block">
+                <h3>precursor_error_ppm の分布（−20〜+20 ppm）</h3>
+                <p class="chart-desc">
+                  理論値からの前駆イオン誤差（ppm, 0.5 ppm 刻み）です。質量精度の広さや系統的バイアス（中心のずれ）を比較できます。
+                </p>
+                <div class="plot-box" id="plot-acq-ppm"></div>
+              </div>
+              <div class="chart-block">
+                <h3>Δm (Da) vs precursor_mz（50 Da bin 中央値・IQR）</h3>
+                <p class="chart-desc">
+                  <code>Δm = precursor_error_ppm × precursor_mz × 10⁻⁶</code>（Da）の中央値と四分位帯（p25–p75）です。破線は電子質量（±0.0005486 Da）で、一定の Da オフセット（電子質量補正漏れなど）の有無を確認できます。
+                </p>
+                <div class="plot-box" id="plot-acq-deltam"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. Spectra -->
+        <section id="sec-spectra" class="section-card">
+          <div class="section-header">
+            <h2>7. スペクトル特性</h2>
+            <p class="section-lead">
+              サンプルした MS/MS スペクトル（各ライブラリ最大 15,000 本、<code>enveda-np-examples</code>・<code>test(example)</code> は全件）の複雑さ、ニュートラルロス、診断イオン、Mass Defect を比較します。
+            </p>
+          </div>
+          <div id="spectra-body" class="section-body">
+            <div class="chart-title-row section-controls-bar">
+              <span class="ctrl-heading">イオン化モード:</span>
+              <div class="segmented" id="spec-ion-mode" role="group">
+                <button type="button" class="seg-btn active" data-val="positive">positive</button>
+                <button type="button" class="seg-btn" data-val="negative">negative</button>
+              </div>
+            </div>
+
+            <div class="chart-grid-3">
+              <div class="chart-block">
+                <h3>スペクトルエントロピー分布</h3>
+                <p class="chart-desc">
+                  強度を総和で正規化した Shannon エントロピー（nats）です。値が大きいほど多数のフラグメントに強度が分散しています。
+                </p>
+                <div class="plot-box" id="plot-spec-entropy"></div>
+              </div>
+              <div class="chart-block">
+                <h3>強度 ≥ 0.01 のピーク数分布</h3>
+                <p class="chart-desc">
+                  base peak 基準で相対強度 1% 以上の有意ピーク数の分布です。低強度ノイズに左右されない実効ピーク数を比較できます。
+                </p>
+                <div class="plot-box" id="plot-spec-pk001"></div>
+              </div>
+              <div class="chart-block">
+                <h3>累積強度 90% 到達ピーク数</h3>
+                <p class="chart-desc">
+                  強度上位から累積 90% に達するまでに必要なピーク数です。少数ピークに集中しているか多ピーク型かを示します。
+                </p>
+                <div class="plot-box" id="plot-spec-cum90"></div>
+              </div>
+            </div>
+
+            <div class="chart-grid-3">
+              <div class="chart-block">
+                <h3>precursor ピークの存在率</h3>
+                <p class="chart-desc">
+                  <code>precursor_mz ± max(10 ppm, 0.005 Da)</code> にピークが残っているスペクトルの割合です。CE や前処理による前駆体除去の違いが見えます。
+                </p>
+                <div class="plot-box" id="plot-spec-precrate"></div>
+              </div>
+              <div class="chart-block">
+                <h3>precursor ピークの相対強度（存在時）</h3>
+                <p class="chart-desc">
+                  未解離 precursor ピークが存在する場合の相対強度（0–1）分布です。残存強度が高いほど低エネルギー寄りです。
+                </p>
+                <div class="plot-box" id="plot-spec-precint"></div>
+              </div>
+              <div class="chart-block">
+                <h3>最大フラグメント m/z / precursor_mz</h3>
+                <p class="chart-desc">
+                  スペクトル中の最大 m/z と precursor_mz の比です。1.0 を大きく超える割合が高い場合はノイズや同位体・アダクト混入の目安になります。
+                </p>
+                <div class="plot-box" id="plot-spec-maxratio"></div>
+              </div>
+            </div>
+
+            <div class="chart-block">
+              <div class="chart-title-row">
+                <h3>Neutral Loss 出現率ヒートマップ（上位和集合）</h3>
+                <label class="ctrl-label">
+                  表示数:
+                  <select id="spec-nl-topn">
+                    <option value="25" selected>上位 25</option>
+                    <option value="40">上位 40</option>
+                    <option value="999">すべて</option>
+                  </select>
+                </label>
+              </div>
+              <p class="chart-desc">
+                相対強度 ≥ 0.02・0.5–300 Da のニュートラルロスを含むスペクトル割合です。既知ロス 24 種は ±0.005 Da で直接判定し（いずれかのライブラリで 1% 以上のものを先頭に配置）、未知ロスは 0.01 Da bin 集計後に ±0.02 Da の非最大抑制（NMS）を適用しています。
+              </p>
+              <div class="plot-box plot-xtall" id="plot-spec-nl"></div>
+            </div>
+
+            <div class="chart-block">
+              <div class="chart-title-row">
+                <h3>低質量診断イオン (m/z &lt; 200) 出現率ヒートマップ</h3>
+                <label class="ctrl-label">
+                  表示数:
+                  <select id="spec-diag-topn">
+                    <option value="25" selected>上位 25</option>
+                    <option value="40">上位 40</option>
+                    <option value="999">すべて</option>
+                  </select>
+                </label>
+              </div>
+              <p class="chart-desc">
+                <code>m/z &lt; 200</code> の頻出フラグメントイオン（0.01 Da bin 集計後に ±0.02 Da の非最大抑制を適用）の出現率です。装置・化学クラスに特有の共通診断イオンを比較できます。
+              </p>
+              <div class="plot-box plot-xtall" id="plot-spec-diag"></div>
+            </div>
+
+            <div class="chart-block">
+              <div class="chart-title-row">
+                <h3>フラグメント Mass Defect × m/z（2D 強度重み付き分布）</h3>
+                <div class="inline-controls">
+                  <label class="ctrl-label">
+                    基準:
+                    <select id="md-lib-a"></select>
+                  </label>
+                  <label class="ctrl-label">
+                    差分比較 (A − B):
+                    <select id="md-lib-b"></select>
+                  </label>
+                </div>
+              </div>
+              <p class="chart-desc">
+                横軸フラグメント m/z（0–1,200 Da）、縦軸 mass defect（<code>m/z − round(m/z)</code>, −0.5〜+0.5 Da）を強度重み付きで集計した 2D 分布です。水素・酸素・ハロゲン組成の違いが帯状の傾きとして現れます。2 つ目のライブラリを選ぶと差分（赤 = 基準に多い、青 = 比較先に多い）を表示します。
+              </p>
+              <div class="plot-box plot-tall" id="plot-spec-md"></div>
+            </div>
+
+            <div class="chart-grid-2">
+              <div class="chart-block">
+                <h3>単一 CE 帯別 エントロピー中央値</h3>
+                <p class="chart-desc">
+                  単一 CE を 4 帯（<code>&lt;20</code>, <code>20–40</code>, <code>40–60</code>, <code>≥60 eV</code>）に分けたときのスペクトルエントロピー中央値の推移です。同一 eV でも装置（timsTOF vs Orbitrap 等）によるフラグメント化強度の差が見えます。
+                </p>
+                <div class="plot-box" id="plot-spec-ce-ent"></div>
+              </div>
+              <div class="chart-block">
+                <h3>単一 CE 帯別 ピーク数 (強度 ≥ 0.01) 中央値</h3>
+                <p class="chart-desc">
+                  同様に 4 つの CE 帯ごとに強度 ≥ 0.01 ピーク数の中央値を比較します。CE 条件付けモデルやデータ拡張の設計指針になります。
+                </p>
+                <div class="plot-box" id="plot-spec-ce-pk"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 8. Cross-library similarity -->
+        <section id="sec-crosslib" class="section-card">
+          <div class="section-header">
+            <h2>8. 同一構造のライブラリ間類似度</h2>
+            <p class="section-lead">
+              <code>enveda-np-examples</code> の各スペクトルについて、同じ <code>metric_key</code>・同じ <code>ionization_mode</code> を持つ他ライブラリスペクトルとの cosine 類似度（許容 0.01 Da、強度平方根、貪欲マッチ、precursor ± 1.5 Da 除外）を解析します。
+            </p>
+          </div>
+          <div id="crosslib-body" class="section-body">
+            <div class="chart-title-row section-controls-bar">
+              <span class="ctrl-heading">adduct 照合条件:</span>
+              <div class="segmented" id="crosslib-adduct-mode" role="group">
+                <button type="button" class="seg-btn active" data-val="all_adducts">全 adduct</button>
+                <button type="button" class="seg-btn" data-val="same_adduct">同一 adduct のみ</button>
+              </div>
+            </div>
+
+            <div class="chart-grid-2">
+              <div class="chart-block">
+                <h3>相手ライブラリ別 最大 cosine の分布（箱ひげ: p5/p25/p50/p75/p95）</h3>
+                <p class="chart-desc">
+                  <code>enveda-np-examples</code> の各スペクトルに対する相手ライブラリ内の最大 cosine 類似度です。右端に同一ライブラリ内ベースライン（<code>npex 同士</code>、<code>enveda-180 同士</code>）を並べてドメインギャップの大きさを比較します。
+                </p>
+                <div class="plot-box plot-tall" id="plot-cross-box"></div>
+              </div>
+              <div class="chart-block">
+                <h3>|ΔCE| 帯別の cosine 中央値</h3>
+                <p class="chart-desc">
+                  単一 CE を持つペア同士で衝突エネルギー差 <code>|ΔCE|</code>（0–5, 5–15, 15–30, 30+ eV）による cosine 中央値の変化を示します。太線は全相手ライブラリ合算（帯は IQR）です。
+                </p>
+                <div class="plot-box plot-tall" id="plot-cross-dce"></div>
+              </div>
+            </div>
+
+            <div class="chart-block">
+              <h3>enveda-np-examples の 1 分子あたりスペクトル構成</h3>
+              <p class="chart-desc" id="desc-cross-comp">
+                <code>enveda-np-examples</code> における 1 分子あたりのスペクトル数分布、および adduct・CE の組み合わせ上位 15 パターンです。hidden test のマルチスペクトル構成を推定する手掛かりになります。
+              </p>
+              <div class="plot-box" id="plot-cross-spk"></div>
+              <div class="chart-grid-2">
+                <div class="plot-box plot-tall" id="plot-cross-adcombo"></div>
+                <div class="plot-box plot-tall" id="plot-cross-cecombo"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Meta footer -->
+        <footer id="sec-meta" class="section-card meta-card">
+          <div class="section-header">
+            <h2>実行メタ情報</h2>
+          </div>
+          <div id="meta-body" class="section-body"></div>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="assets/app.js"></script>
+</body>
+</html>
